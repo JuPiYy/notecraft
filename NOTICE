@@ -43,10 +43,18 @@ is, where it came from, its license status) is in ATTRIBUTION.md.
 - The window also uses the fonts bundled with egui, which carry their own licenses; those ship
   with the egui crates.
 - Ubuntu Regular (assets/fonts/Ubuntu-Regular.ttf) - Ubuntu Font Licence 1.0, Copyright 2010,
-  2011 Canonical Ltd. Bundled unmodified as the interface's Latin, Greek and Cyrillic face, in
-  front of egui's Ubuntu Light. The licence text is at the end of this file and in
-  assets/fonts/UFL-Ubuntu.txt. Ubuntu and Canonical are registered trademarks of Canonical Ltd;
-  the licence grants no trademark rights.
+  2011 Canonical Ltd. Bundled unmodified as the interface's Latin, Greek and Cyrillic fallback,
+  behind Inter Regular and in front of egui's Ubuntu Light. The licence text is at the end of
+  this file and in assets/fonts/UFL-Ubuntu.txt. Ubuntu and Canonical are registered trademarks
+  of Canonical Ltd; the licence grants no trademark rights.
+- Inter Regular, Medium and SemiBold (assets/fonts/Inter-Regular.ttf, Inter-Medium.ttf,
+  Inter-SemiBold.ttf) - SIL Open Font License 1.1, Copyright (c) 2016 The Inter Project Authors
+  (https://github.com/rsms/inter). Bundled unmodified as the interface's Latin, Greek and
+  Cyrillic faces, in front of Ubuntu Regular; the licence text is assets/fonts/OFL-Inter.txt.
+- JetBrains Mono Regular (assets/fonts/JetBrainsMono-Regular.ttf) - SIL Open Font License 1.1,
+  Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono).
+  Bundled unmodified as the interface's fixed-width face; the licence text is
+  assets/fonts/OFL-JetBrainsMono.txt.
 - File > Check for updates (desktop builds only) talks to GitHub with the ureq crate (Apache-2.0
   or MIT) over rustls (Apache-2.0, ISC or MIT) and ring (Apache-2.0 and ISC), checks downloads
   with sha2 (Apache-2.0 or MIT) and compares versions with semver (Apache-2.0 or MIT), all linked

@@ -215,12 +215,18 @@ browser build has not been tried on a physical phone.
 - **Text is smoothed in grey, not ClearType.** egui anti-aliases text in one shade, where
   Windows' own text uses the screen's red, green and blue sub-pixels, so NoteCraft's text looks
   a little softer than other Windows apps' at 100% scaling. The interface's Latin text is drawn
-  in Ubuntu Regular rather than egui's Ubuntu Light (issue #841), and with a Chinese interface on
-  Windows, Chinese is drawn in Microsoft YaHei when it is installed. Off-screen pictures show
+  in Inter Regular, as WordCraft draws its interface, with Ubuntu Regular (issue #841) behind it
+  rather than egui's Ubuntu Light, and with a Chinese interface on Windows, Chinese is drawn in
+  Microsoft YaHei when it is installed. Off-screen pictures show
   heavier strokes; that this narrows the gap on a real Windows 10 screen at 100% scaling is
   expected but not yet checked. Closing it needs sub-pixel text in egui itself.
 - **No bold or italic font.** egui bundles none; the preview uses colour and slant for emphasis.
   A bundled font family is the fix and needs a licence check.
+- **The line under the caret can move by one pixel when the caret arrives in the line above.**
+  The line being written in is laid out by egui and the finished lines by parley, and the two
+  read Inter's metrics one pixel apart (Ubuntu's agreed within half a pixel). The regression
+  test in `crates/ui-egui/tests/ui.rs` tolerates 1.5 px; one shared line height for both paths
+  is open work.
 - **A drawing over 16 MiB or 20,000 strokes cannot be saved** (issues #1259 and #1260). The page
   keeps its last saved ink, a dialog says so, and a recovery copy of the page and all its ink is
   kept up to date in `ink-recovery` beside the settings file. The copies have no password and are

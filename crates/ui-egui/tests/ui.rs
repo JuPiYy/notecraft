@@ -3806,8 +3806,11 @@ fn caret_arrives_without_a_change(lines: [&str; 4]) {
     settle(&mut h);
     assert_eq!(caret_text(&mut h), lines[1], "the caret moved up into the second line");
     let third_after = below(&mut h);
+    // egui lays out the line being written in and parley the finished lines, and the two read
+    // Inter's metrics one pixel apart (Ubuntu's agreed within half a pixel), so the line below
+    // can shift by that one pixel when the caret arrives. A real jump would be many pixels.
     assert!(
-        (third_after.min.y - third_before.min.y).abs() < 0.5,
+        (third_after.min.y - third_before.min.y).abs() < 1.5,
         "the line below does not move when the caret arrives above it: {:?} then {:?}",
         third_before,
         third_after
@@ -17690,6 +17693,16 @@ fn a_click_in_numbered_code_puts_the_caret_on_the_character_clicked() {
 fn a_click_in_scrolled_code_puts_the_caret_on_the_character_clicked() {
     let code: String = (0..300).map(|n| char::from(b'a' + (n % 26) as u8)).collect();
     let (_t, mut h, _file) = page_with_code("ui-code-click-scrolled", "rust", &code, None);
+    // The block is last on the sample page, under the status bar; bring it up.
+    h.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(800.0, 700.0)));
+    h.input_mut().events.push(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -600.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    settle(&mut h);
     let before = h.get_by_label(code.as_str()).rect();
     let over = egui::pos2(before.left() + 300.0, before.center().y);
     h.input_mut().events.push(egui::Event::PointerMoved(over));

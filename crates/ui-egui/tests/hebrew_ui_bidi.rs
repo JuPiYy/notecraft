@@ -101,6 +101,12 @@ fn hebrew_search_popup_and_empty_page_read_right_to_left() {
 fn mixed_interface_labels_have_visually_correct_brackets() {
     use notecraft_ui_egui::{bidi, fonts};
     let ctx = egui::Context::default();
+    // Sub-pixel binning rasterizes one glyph into up to four atlas entries depending on its
+    // fractional x position, so a bracket drawn inside a word would not share its atlas entry
+    // with a reference shaped on its own. The comparison below needs one entry per glyph.
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        ctx.style_mut_of(theme, |style| style.visuals.text_options.subpixel_binning = false);
+    }
     let mut warmup = ctx.run_ui(egui::RawInput::default(), |ui| fonts::install_once(ui.ctx()));
     warmup.textures_delta.clear();
     let mut failures = Vec::new();
