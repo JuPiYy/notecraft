@@ -2,8 +2,9 @@
 //!
 //! egui bundles faces that cover Latin, Greek and Cyrillic and nothing else, so Arabic,
 //! Hebrew, Devanagari, Georgian, Chinese, Japanese and Korean letters come out as empty boxes. Its
-//! proportional face is Ubuntu Light, which looks faint at interface sizes, so NoteCraft puts
-//! Ubuntu Regular, the same family one weight up, in front of it (issue #841).
+//! proportional face is Ubuntu Light, which looks faint at interface sizes. WordCraft draws its
+//! interface in Inter, and NoteCraft follows: Inter Regular goes in front, with Ubuntu Regular,
+//! the same family one weight up (issue #841), kept behind it as a fallback.
 //! NoteCraft adds Noto faces (SIL Open Font License 1.1, texts in
 //! `assets/fonts/OFL-*.txt`) as fallbacks behind the bundled ones: Latin text keeps its
 //! family and line heights, and anything the first face has no glyph for falls through to the first of ours that has
@@ -380,7 +381,21 @@ fn cjk_interface() -> Option<&'static str> {
     }
 }
 
-/// The name Ubuntu Regular, the interface's Latin, Greek and Cyrillic face, goes by inside egui.
+/// The name Inter Regular, the interface's Latin, Greek and Cyrillic face, goes by inside egui.
+/// WordCraft draws its interface in Inter; NoteCraft follows, with Ubuntu Regular (issue #841)
+/// kept behind it as a fallback.
+pub const INTER_NAME: &str = "inter-regular";
+/// The names the medium and semibold Inter faces go by inside egui.
+pub const INTER_MEDIUM_NAME: &str = "inter-medium";
+pub const INTER_SEMIBOLD_NAME: &str = "inter-semibold";
+/// The name JetBrains Mono Regular, the interface's fixed-width face, goes by inside egui.
+pub const MONO_NAME: &str = "jetbrains-mono";
+/// The named families medium and semibold interface text draws in, as WordCraft names them.
+pub const MEDIUM_FAMILY: &str = "medium";
+pub const SEMIBOLD_FAMILY: &str = "semibold";
+
+/// The name Ubuntu Regular, the interface's Latin, Greek and Cyrillic fallback behind Inter,
+/// goes by inside egui.
 pub const INTERFACE_NAME: &str = "ubuntu-regular";
 
 /// The name the Windows Chinese interface face goes by inside egui.
@@ -496,11 +511,24 @@ fn definitions_with(chinese: Option<Vec<u8>>) -> egui::FontDefinitions {
 /// a character it lacks still falls through to the bundled face.
 fn definitions_with_named(face: Option<egui::FontData>, face_name: &str) -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
-    // Ubuntu Regular in front of egui's Ubuntu Light (issue #841), placed and sized as egui
-    // places and sizes the Light face, so only the strokes change.
+    // Inter in front, as WordCraft draws its interface: Regular leads the proportional family,
+    // JetBrains Mono the monospace one. Inter keeps its own metrics, so line heights follow
+    // Inter now. Medium and SemiBold sit in their own named families, added below.
+    for (name, bytes) in [
+        (INTER_NAME, notecraft_text::fonts::INTER_REGULAR),
+        (INTER_MEDIUM_NAME, notecraft_text::fonts::INTER_MEDIUM),
+        (INTER_SEMIBOLD_NAME, notecraft_text::fonts::INTER_SEMIBOLD),
+        (MONO_NAME, notecraft_text::fonts::MONO),
+    ] {
+        fonts.font_data.insert(name.to_owned(), Arc::new(egui::FontData::from_static(bytes)));
+    }
+    // Ubuntu Regular behind Inter (issue #841), placed and sized as egui places and sizes the
+    // Light face, so only the strokes change.
     let tweak = fonts.font_data.get("Ubuntu-Light").map(|light| light.tweak.clone()).unwrap_or_default();
     fonts.font_data.insert(INTERFACE_NAME.to_owned(), Arc::new(egui::FontData::from_static(notecraft_text::fonts::INTERFACE).tweak(tweak)));
     fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, INTERFACE_NAME.to_owned());
+    fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, INTER_NAME.to_owned());
+    fonts.families.entry(egui::FontFamily::Monospace).or_default().insert(0, MONO_NAME.to_owned());
     // Emoji come from the operating system's own emoji face, read at run time and never
     // bundled. It goes before our faces, so the faces we ship stay last, in order. On Windows
     // that is Segoe UI Emoji; elsewhere there is none yet.
@@ -540,6 +568,14 @@ fn definitions_with_named(face: Option<egui::FontData>, face_name: &str) -> egui
         for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
             fonts.families.entry(family).or_default().push(name.to_owned());
         }
+    }
+    // Medium and semibold interface text, as WordCraft draws it: the weight face first, then the
+    // whole proportional fallback chain (Inter Regular, Ubuntu Regular, egui's own faces, emoji
+    // and the bundled script faces) behind it.
+    for (family, first) in [(MEDIUM_FAMILY, INTER_MEDIUM_NAME), (SEMIBOLD_FAMILY, INTER_SEMIBOLD_NAME)] {
+        let mut chain = vec![first.to_owned()];
+        chain.extend(fonts.families.get(&egui::FontFamily::Proportional).into_iter().flatten().cloned());
+        fonts.families.insert(egui::FontFamily::Name(family.into()), chain);
     }
     // The default Ubuntu face is static. Give weighted titles a variable Latin
     // face while retaining all of the normal script and emoji fallbacks.
@@ -774,31 +810,48 @@ mod tests {
     }
 
     #[test]
-    fn the_interface_draws_latin_text_in_ubuntu_regular_with_the_lights_line_height() {
-        // Issue #841: egui's Ubuntu Light is a thin weight, and the interface looked faint and
-        // blurry next to the system's text. Ubuntu Regular, the same family one weight up, goes
-        // first; Ubuntu Light stays behind it, and code keeps its fixed-width face.
+    fn the_interface_draws_latin_text_in_inter_with_ubuntu_behind_it() {
+        // WordCraft draws its interface in Inter, and NoteCraft follows: Inter Regular is the
+        // first proportional face, Ubuntu Regular (issue #841) stays behind it as a fallback and
+        // egui's Ubuntu Light behind that. Code draws in JetBrains Mono, and medium and semibold
+        // text have their own named families, as WordCraft names them. Inter's metrics differ
+        // from Ubuntu's, so line heights follow Inter now; the window lays out with them.
         let fonts = definitions_with(None);
-        assert!(fonts.font_data.contains_key(INTERFACE_NAME), "the face is registered");
+        for (name, bytes) in [
+            (INTER_NAME, notecraft_text::fonts::INTER_REGULAR),
+            (INTER_MEDIUM_NAME, notecraft_text::fonts::INTER_MEDIUM),
+            (INTER_SEMIBOLD_NAME, notecraft_text::fonts::INTER_SEMIBOLD),
+            (MONO_NAME, notecraft_text::fonts::MONO),
+        ] {
+            let face = fonts.font_data.get(name).expect("the face is registered");
+            assert_eq!(face.bytes(), bytes, "{name} must carry the real bundled bytes");
+        }
         let proportional = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
-        assert_eq!(proportional.first().map(String::as_str), Some(INTERFACE_NAME), "it is the first proportional face");
-        assert_eq!(proportional.get(1).map(String::as_str), Some("Ubuntu-Light"), "egui's face stays just behind it");
+        assert_eq!(proportional.first().map(String::as_str), Some(INTER_NAME), "Inter is the first proportional face");
+        assert_eq!(proportional.get(1).map(String::as_str), Some(INTERFACE_NAME), "Ubuntu Regular stays behind it");
+        assert_eq!(proportional.get(2).map(String::as_str), Some("Ubuntu-Light"), "egui's face stays behind that");
         let monospace = fonts.families.get(&egui::FontFamily::Monospace).cloned().unwrap_or_default();
-        assert!(!monospace.iter().any(|n| n == INTERFACE_NAME), "code keeps its fixed-width face");
-
-        // The point of the same family: a line is exactly as tall as before, so nothing in the
-        // window moves. Only the strokes are heavier.
-        let row_height = |fonts: egui::FontDefinitions| {
-            let ctx = egui::Context::default();
-            ctx.set_fonts(fonts);
-            let mut height = 0.0;
-            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                height = ui.fonts_mut(|f| f.row_height(&egui::FontId::proportional(13.0)));
-            });
-            output.drop_without_applying_deltas();
-            height
-        };
-        assert_eq!(row_height(definitions_with(None)), row_height(egui::FontDefinitions::default()), "the line height is unchanged");
+        assert_eq!(monospace.first().map(String::as_str), Some(MONO_NAME), "code draws in JetBrains Mono");
+        for (family, first) in [(MEDIUM_FAMILY, INTER_MEDIUM_NAME), (SEMIBOLD_FAMILY, INTER_SEMIBOLD_NAME)] {
+            let chain = fonts.families.get(&egui::FontFamily::Name(family.into())).expect("the named family is registered");
+            assert_eq!(chain.first().map(String::as_str), Some(first), "{family} starts with its weight face");
+            assert_eq!(&chain[1..], proportional.as_slice(), "{family} takes the proportional fallback chain");
+        }
+        // The faces actually draw the interface's scripts, not just their names.
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
+        output.textures_delta.clear();
+        for (font, text) in [
+            (egui::FontId::proportional(14.0), "Hello, Welt"),
+            (egui::FontId::proportional(14.0), "Γειά σου"),
+            (egui::FontId::proportional(14.0), "Привет"),
+            (egui::FontId::new(14.0, egui::FontFamily::Name(MEDIUM_FAMILY.into())), "Hello"),
+            (egui::FontId::new(14.0, egui::FontFamily::Name(SEMIBOLD_FAMILY.into())), "Hello"),
+            (egui::FontId::monospace(14.0), "fn main() {}"),
+        ] {
+            assert!(ctx.fonts_mut(|f| f.has_glyphs(&font, text)), "{text:?} must draw, not box");
+        }
     }
 
     #[test]

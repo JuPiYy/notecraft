@@ -29,10 +29,25 @@ use std::sync::Arc;
 /// crate that needs them, so the window and the text layer share one copy of the bytes.
 pub mod fonts {
     /// Ubuntu Regular, 350 KB (Ubuntu Font Licence 1.0, text in `assets/fonts/UFL-Ubuntu.txt`):
-    /// the interface's Latin, Greek and Cyrillic. egui bundles only the Light weight, which looks
-    /// faint at interface sizes (issue #841); this is the same family one weight up, with the same
-    /// line heights. The window registers it apart from [`ALL`], ahead of egui's own faces.
+    /// the interface's Latin, Greek and Cyrillic fallback behind Inter. egui bundles only the
+    /// Light weight, which looks faint at interface sizes (issue #841); this is the same family
+    /// one weight up. The window registers it apart from [`ALL`], behind Inter and ahead of
+    /// egui's own faces.
     pub const INTERFACE: &[u8] = include_bytes!("../../../assets/fonts/Ubuntu-Regular.ttf");
+    /// Inter Regular, 402 KB (SIL Open Font License 1.1, text in `assets/fonts/OFL-Inter.txt`):
+    /// the interface's Latin, Greek and Cyrillic face, as WordCraft draws its interface. The
+    /// window registers it apart from [`ALL`], ahead of every other face.
+    pub const INTER_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
+    /// Inter Medium, 408 KB (SIL Open Font License 1.1, `assets/fonts/OFL-Inter.txt`): the medium
+    /// interface text face, first in the `medium` family.
+    pub const INTER_MEDIUM: &[u8] = include_bytes!("../../../assets/fonts/Inter-Medium.ttf");
+    /// Inter SemiBold, 410 KB (SIL Open Font License 1.1, `assets/fonts/OFL-Inter.txt`): the
+    /// semibold interface text face, first in the `semibold` family.
+    pub const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf");
+    /// JetBrains Mono Regular, 267 KB (SIL Open Font License 1.1, text in
+    /// `assets/fonts/OFL-JetBrainsMono.txt`): the interface's fixed-width face, as WordCraft
+    /// draws code. The window registers it ahead of egui's own monospace face.
+    pub const MONO: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
     /// Noto Naskh Arabic, variable weight, 300 KB: Arabic, Persian and Urdu letters, and Latin.
     pub const ARABIC: &[u8] = include_bytes!("../../../assets/fonts/NotoNaskhArabic.ttf");
     /// Noto Sans Hebrew, variable width and weight, 110 KB.
@@ -127,21 +142,33 @@ impl Text {
     pub fn new() -> Text {
         let collection = Collection::new(CollectionOptions { shared: false, system_fonts: false });
         let mut fonts = FontContext { collection, source_cache: SourceCache::default() };
-        let blob = Blob::new(Arc::new(ARABIC) as Arc<dyn AsRef<[u8]> + Send + Sync>);
-        let registered = fonts.collection.register_fonts(blob, None);
-        let family = registered.first().and_then(|(id, _)| fonts.collection.family_name(*id)).unwrap_or("Noto Naskh Arabic").to_string();
-        let mut fallbacks = Vec::new();
+        // The same face order the window draws with (crates/ui-egui/src/fonts.rs): Inter Regular
+        // first, Ubuntu Regular behind it, then the bundled script faces. parley must resolve a
+        // character to the same face egui draws it with, or the runs parley positions and the
+        // glyphs egui draws disagree on mixed lines (crates/ui-egui/tests/arabic_layout.rs
+        // measures that agreement).
+        let mut names = Vec::new();
+        for bytes in [fonts::INTER_REGULAR, fonts::INTERFACE, ARABIC] {
+            let blob = Blob::new(Arc::new(bytes) as Arc<dyn AsRef<[u8]> + Send + Sync>);
+            let registered = fonts.collection.register_fonts(blob, None);
+            if let Some(name) = registered.first().and_then(|(id, _)| fonts.collection.family_name(*id)) {
+                names.push(name.to_string());
+            }
+        }
         for &(_, bytes) in &fonts::ALL[1..] {
             let blob = Blob::new(Arc::new(bytes) as Arc<dyn AsRef<[u8]> + Send + Sync>);
             let registered = fonts.collection.register_fonts(blob, None);
             if let Some(name) = registered.first().and_then(|(id, _)| fonts.collection.family_name(*id)) {
-                fallbacks.push(name.to_string());
+                names.push(name.to_string());
             }
         }
+        let mut names = names.into_iter();
+        let family = names.next().unwrap_or("Inter".to_string());
+        let fallbacks: Vec<String> = names.collect();
         Text { fonts, layouts: LayoutContext::new(), family, fallbacks }
     }
 
-    /// The family name the bundled face registered under.
+    /// The family name the first face registered under: Inter Regular, as the window draws first.
     pub fn family(&self) -> &str {
         &self.family
     }
@@ -188,13 +215,35 @@ impl Text {
 }
 
 /// One run of a laid-out line, in the order it is drawn: where it starts, how wide it is,
-/// and which part of the text it holds.
+/// and which part of the text it holds. A run is one directional segment: fragments that
+/// parley split only because the resolved face changed are merged back into it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Run {
     pub x: f32,
     pub width: f32,
     pub text: std::ops::Range<usize>,
     pub rtl: bool,
+}
+
+/// Fragments that parley split only at a face change (a space can resolve to another face
+/// than the letters around it) merged back into their directional run, so callers see one
+/// run per directional segment, as the painters expect. Runs of different directions, or
+/// with other text between them, stay apart. parley yields the fragments in visual order,
+/// so the text ranges of a right-to-left run descend; the merge therefore checks whether
+/// the ranges touch in either direction and spans x and width over all fragments.
+fn merge_face_fragments(runs: Vec<Run>) -> Vec<Run> {
+    let mut merged: Vec<Run> = Vec::with_capacity(runs.len());
+    for next in runs {
+        match merged.last_mut() {
+            Some(last) if last.rtl == next.rtl && next.text.start <= last.text.end && next.text.end >= last.text.start => {
+                let x = last.x.min(next.x);
+                let right = (last.x + last.width).max(next.x + next.width);
+                *last = Run { x, width: right - x, text: last.text.start.min(next.text.start)..last.text.end.max(next.text.end), rtl: last.rtl };
+            }
+            _ => merged.push(next),
+        }
+    }
+    merged
 }
 
 /// One laid-out line: its runs in drawing order, and where its baseline sits.
@@ -214,7 +263,8 @@ pub struct Line {
     pub text: std::ops::Range<usize>,
 }
 
-/// Every line, each with its runs in the order they are drawn.
+/// Every line, each with its runs in the order they are drawn, face fragments merged back
+/// into their directional run (see [`merge_face_fragments`]).
 pub fn lines(layout: &Layout<Brush>) -> Vec<Line> {
     layout
         .lines()
@@ -230,15 +280,17 @@ pub fn lines(layout: &Layout<Brush>) -> Vec<Line> {
                     _ => None,
                 })
                 .collect();
+            let runs = merge_face_fragments(runs);
             Line { runs, y: m.baseline - m.ascent, height: m.line_height, bottom: m.block_max_coord, text: line.text_range() }
         })
         .collect()
 }
 
-/// The runs of the first line, left to right as they are drawn.
+/// The runs of the first line, left to right as they are drawn, merged as in [`lines`].
 pub fn runs(layout: &Layout<Brush>) -> Vec<Run> {
     let Some(line) = layout.lines().next() else { return Vec::new() };
-    line.items()
+    let runs = line
+        .items()
         .filter_map(|item| match item {
             parley::layout::PositionedLayoutItem::GlyphRun(run) => {
                 let r = run.run();
@@ -246,7 +298,8 @@ pub fn runs(layout: &Layout<Brush>) -> Vec<Run> {
             }
             _ => None,
         })
-        .collect()
+        .collect();
+    merge_face_fragments(runs)
 }
 
 /// The character a click at `x` on the first line lands on, as a byte offset into the text.
@@ -356,7 +409,8 @@ mod tests {
     fn the_bundled_faces_register_and_cover_their_scripts() {
         let mut t = Text::new();
         assert!(!t.family().is_empty(), "the face registered under a name");
-        assert_eq!(t.fallbacks.len(), fonts::ALL.len() - 1, "All fallback faces registered: {:?}", t.fallbacks);
+        // Inter Regular is the family; Ubuntu Regular and every bundled face are fallbacks.
+        assert_eq!(t.fallbacks.len(), fonts::ALL.len() + 1, "All fallback faces registered: {:?}", t.fallbacks);
         for word in [
             "\u{9ac}\u{9be}",
             "\u{a2a}\u{a70}",
@@ -419,6 +473,23 @@ mod tests {
         assert!(runs.first().is_some_and(|r| !r.rtl) && runs.last().is_some_and(|r| !r.rtl));
         let covered: usize = runs.iter().map(|r| r.text.len()).sum();
         assert_eq!(covered, MIXED.len(), "every byte is in a run: {runs:?}");
+    }
+
+    #[test]
+    fn an_arabic_line_comes_out_as_one_directional_run() {
+        // parley splits a run wherever the resolved face changes: the spaces of an Arabic
+        // line resolve to Inter, the letters to Noto Naskh Arabic. The painters place the
+        // words of a run in logical order (crates/ui-egui/src/bidi.rs), so the fragments
+        // are merged back into one directional run.
+        let mut t = Text::new();
+        let text = "ما الذي يمكنك فعله هنا";
+        let layout = t.layout(text, 16.0, None);
+        let laid = lines(&layout);
+        assert_eq!(laid.len(), 1, "one line");
+        assert_eq!(laid[0].runs.len(), 1, "one directional run, not one per face: {:?}", laid[0].runs);
+        let run = &laid[0].runs[0];
+        assert!(run.rtl, "the run reads right to left");
+        assert_eq!(text.get(run.text.clone()), Some(text), "the run holds the whole line");
     }
 
     #[test]
